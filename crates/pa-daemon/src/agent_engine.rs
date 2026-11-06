@@ -118,6 +118,9 @@ pub struct AgentSessionEngine {
     pub(crate) mcp: std::sync::Arc<std::sync::Mutex<pa_core::mcp::McpManager>>,
     pub(crate) late_agent_message_sink:
         std::sync::Mutex<Option<pa_core::LateSentAgentMessageHandler>>,
+    /// Worker event emitter for changed effective kernel directories.
+    pub(crate) kernel_cwd_changed_sink:
+        std::sync::Mutex<Option<pa_core::kernel::provisioner::KernelCwdChangedCallback>>,
     /// Whether this run's usage crossed the goal's token budget: the boundary
     /// mints the budget-limit wrap-up steer. Shared with the agent-loop
     /// subscription (a plain field cannot cross the 'static handler).

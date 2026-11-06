@@ -543,6 +543,28 @@ impl DaemonClient {
             })
     }
 
+    /// The optional CWD command needs all three hello gates before any socket write.
+    #[must_use]
+    pub fn supports_kernel_cwd_propagation(&self) -> bool {
+        if let Some(link) = self.direct.live_link() {
+            return link.protocol_version == Some(DAEMON_PROTOCOL_VERSION)
+                && link
+                    .schema_revision
+                    .is_some_and(|revision| revision >= pa_types::daemon::DAEMON_SCHEMA_REVISION)
+                && link
+                    .server_capabilities
+                    .iter()
+                    .any(|capability| capability == "kernel_cwd_propagation");
+        }
+        self.protocol.version == DAEMON_PROTOCOL_VERSION
+            && self
+                .hello
+                .get("schemaRevision")
+                .and_then(Value::as_u64)
+                .is_some_and(|revision| revision >= pa_types::daemon::DAEMON_SCHEMA_REVISION)
+            && self.supports_server_capability("kernel_cwd_propagation")
+    }
+
     #[must_use]
     pub fn hello(&self) -> &Value {
         &self.hello

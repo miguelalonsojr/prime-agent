@@ -132,6 +132,7 @@ impl AgentSessionEngine {
             config,
             mcp,
             late_agent_message_sink: std::sync::Mutex::new(None),
+            kernel_cwd_changed_sink: std::sync::Mutex::new(None),
             goal_budget_crossed: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             goal_input_probe: std::sync::Mutex::new(None),
             goal_admission_sink: std::sync::Mutex::new(None),
@@ -330,6 +331,21 @@ impl AgentSessionEngine {
             .expect("progress note emit lock") = Some(emit);
     }
 
+    /// Register the worker event emitter before the session build; every rebuild adopts it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the sink mutex was poisoned by a failed installer.
+    pub fn set_kernel_cwd_changed_sink(
+        &self,
+        sink: pa_core::kernel::provisioner::KernelCwdChangedCallback,
+    ) {
+        *self
+            .kernel_cwd_changed_sink
+            .lock()
+            .expect("kernel cwd sink lock") = Some(sink);
+    }
+
     /// The stale-row guard's deferred durable write: the terminal row
     /// lands AFTER the context adoption, so the active row stops being
     /// rediscovered.
@@ -365,6 +381,14 @@ impl AgentSessionEngine {
 
     async fn adopt_built_session(&self, built: &Arc<CoreSessionEngine>) -> anyhow::Result<()> {
         self.adopt_handles(Arc::new(super::core_state::BuiltHandles::of(built).await));
+        if let Some(sink) = self
+            .kernel_cwd_changed_sink
+            .lock()
+            .expect("kernel cwd sink lock")
+            .clone()
+        {
+            built.set_kernel_cwd_changed_sink(sink);
+        }
         if let Some(sink) = self
             .compaction_summary_sink
             .lock()

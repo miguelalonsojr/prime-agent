@@ -45,6 +45,8 @@ pub(crate) struct DirectLink {
     /// the supervisor's own hello can come from a different binary that
     /// adopted this worker.
     pub(crate) server_capabilities: Vec<String>,
+    pub(crate) protocol_version: Option<u64>,
+    pub(crate) schema_revision: Option<u64>,
     /// Private per-connection identity; a reconnect to the same session is distinct.
     pub(crate) owner: Arc<()>,
     writer: mpsc::UnboundedSender<Vec<u8>>,
@@ -305,25 +307,29 @@ pub(crate) async fn connect_direct(
     // The serving worker's own advertisement (a mixed-version daemon can
     // adopt a live worker from an older binary, so the session-plane
     // capability gate reads the worker's hello, not the supervisor's).
-    let server_capabilities = serde_json::from_slice::<Value>(&hello.payload)
-        .ok()
-        .and_then(|hello| {
-            hello
-                .get("serverCapabilities")
-                .and_then(Value::as_array)
-                .map(|capabilities| {
-                    capabilities
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect::<Vec<String>>()
-                })
+    let hello = serde_json::from_slice::<Value>(&hello.payload).unwrap_or(Value::Null);
+    let protocol_version = hello
+        .get("protocol")
+        .and_then(|protocol| protocol.get("version"))
+        .and_then(Value::as_u64);
+    let schema_revision = hello.get("schemaRevision").and_then(Value::as_u64);
+    let server_capabilities = hello
+        .get("serverCapabilities")
+        .and_then(Value::as_array)
+        .map(|capabilities| {
+            capabilities
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect::<Vec<String>>()
         })
         .unwrap_or_default();
     Ok(DirectLink {
         active_session_id: ticket.active_session_id.clone(),
         socket_path: ticket.socket_path.clone(),
         server_capabilities,
+        protocol_version,
+        schema_revision,
         owner,
         writer: frame_tx,
         alive,

@@ -8,6 +8,9 @@ description = "Session engine: tools, skills, prompts, kernel, subagents, settin
 [lib]
 doctest = false
 
+[features]
+test-support = []
+
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true

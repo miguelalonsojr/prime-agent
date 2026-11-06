@@ -15,6 +15,25 @@ use super::{
 pub(super) type EnsureReply = oneshot::Sender<anyhow::Result<ReplKernelManager>>;
 
 pub(super) enum Command {
+    #[cfg(test)]
+    AdoptTestManager {
+        manager: ReplKernelManager,
+        done: oneshot::Sender<()>,
+    },
+    SetPrebootCwd {
+        cwd: std::path::PathBuf,
+        reply: oneshot::Sender<anyhow::Result<bool>>,
+    },
+    CommitCwd {
+        manager: ReplKernelManager,
+        cwd: std::path::PathBuf,
+        observation: bool,
+        reply: oneshot::Sender<anyhow::Result<std::path::PathBuf>>,
+    },
+    RestoredCwd {
+        generation: u64,
+        cwd: std::path::PathBuf,
+    },
     Ensure {
         progress: Option<KernelBootstrapProgressHandler>,
         /// The joined boot's last stage, for the caller to replay to `progress`.
@@ -163,6 +182,7 @@ struct DisposeWaiter {
 
 #[derive(Default)]
 pub(super) struct OwnerState {
+    pub(super) cwd: std::path::PathBuf,
     slot: Slot,
     /// Boots `kill()` invalidated that have not settled; `dispose()` waits them.
     doomed: Vec<Boot>,
@@ -245,6 +265,13 @@ impl Pending {
 }
 
 impl OwnerState {
+    pub(super) fn new(cwd: std::path::PathBuf) -> Self {
+        Self {
+            cwd,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn manager(&self) -> Option<ReplKernelManager> {
         match &self.slot {
             Slot::Live(manager)
@@ -402,6 +429,68 @@ pub(super) async fn run(
 #[allow(clippy::too_many_lines)] // one dispatcher match over the owner's commands
 fn handle(inner: &Arc<ProvisionerInner>, state: &Mutex<OwnerState>, command: Command) {
     match command {
+        #[cfg(test)]
+        Command::AdoptTestManager { manager, done } => {
+            lock(state).slot = Slot::Live(manager);
+            let _ = done.send(());
+        }
+        Command::SetPrebootCwd { cwd, reply } => {
+            let mut s = lock(state);
+            let result = match &s.slot {
+                Slot::Empty => {
+                    let changed = s.cwd != cwd;
+                    s.cwd.clone_from(&cwd);
+                    Ok(Some(changed))
+                }
+                Slot::Booting(_) | Slot::Live(_) => Ok(None),
+                Slot::Disposed { .. } => Err(anyhow::anyhow!("Kernel provisioner disposed")),
+            };
+            drop(s);
+            if matches!(result, Ok(Some(true))) {
+                super::IpythonKernelProvisioner {
+                    inner: Arc::clone(inner),
+                }
+                .emit_kernel_cwd_changed(cwd);
+            }
+            let _ = reply.send(result.map(|changed| changed.is_some()));
+        }
+        Command::CommitCwd {
+            manager,
+            cwd,
+            observation,
+            reply,
+        } => {
+            let mut s = lock(state);
+            if !matches!(&s.slot, Slot::Live(current) if current.same_kernel(&manager)) {
+                let _ = reply.send(Err(anyhow::anyhow!("Kernel changed while setting CWD")));
+                return;
+            }
+            let changed = s.cwd != cwd;
+            s.cwd.clone_from(&cwd);
+            drop(s);
+            if changed {
+                super::IpythonKernelProvisioner {
+                    inner: Arc::clone(inner),
+                }
+                .emit_kernel_cwd_changed(cwd.clone());
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            if observation {
+                let _ = inner.cwd_observations.send(super::CwdObservationReceipt {
+                    cwd: cwd.clone(),
+                    changed,
+                });
+            }
+            #[cfg(not(any(test, feature = "test-support")))]
+            let _ = observation;
+            let _ = reply.send(Ok(cwd));
+        }
+        Command::RestoredCwd { generation, cwd } => {
+            let mut s = lock(state);
+            if matches!(&s.slot, Slot::Booting(boot) if boot.generation == generation) {
+                s.cwd = cwd;
+            }
+        }
         Command::Ensure {
             progress,
             joined,
@@ -775,6 +864,36 @@ mod tests {
             last_message: None,
             stops: Vec::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn cwd_publication_rejects_a_replaced_manager_and_stale_boot() {
+        let provisioner = super::super::IpythonKernelProvisioner::new(
+            "/initial",
+            super::super::IpythonKernelProvisionerOptions::default(),
+        );
+        let stale = super::ReplKernelManager::new(Default::default());
+        let current = super::ReplKernelManager::new(Default::default());
+        let (done, adopted) = tokio::sync::oneshot::channel();
+        provisioner.send(super::Command::AdoptTestManager {
+            manager: current,
+            done,
+        });
+        adopted.await.unwrap();
+        provisioner.send(super::Command::RestoredCwd {
+            generation: 1,
+            cwd: "/stale-boot".into(),
+        });
+        let (reply, result) = tokio::sync::oneshot::channel();
+        provisioner.send(super::Command::CommitCwd {
+            manager: stale,
+            cwd: "/stale-cell".into(),
+            observation: true,
+            reply,
+        });
+        assert!(result.await.unwrap().is_err());
+        assert_eq!(provisioner.kernel_cwd(), std::path::Path::new("/initial"));
+        provisioner.kill_and_wait().await;
     }
 
     #[test]

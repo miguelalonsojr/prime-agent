@@ -30,6 +30,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 
 [dev-dependencies]
+pa-core = { path = "../pa-core", features = ["test-support"] }
 filetime = "0.2"
 tempfile = "3"
 # The orphan-journal e2e signals and probes process groups directly.

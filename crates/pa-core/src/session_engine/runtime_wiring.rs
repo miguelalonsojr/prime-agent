@@ -387,6 +387,7 @@ impl IpythonKernelProvisioner for KernelProvisioner {
             let on_background_cell = this.on_background_cell();
             Ok(Box::new(KernelManagerExecutor {
                 manager,
+                provisioner: this,
                 cell_timeout_ms,
                 cell_wake,
                 on_background_cell,
@@ -425,6 +426,7 @@ impl IpythonKernelProvisioner for KernelProvisioner {
 /// Adapts the kernel manager to the ipython tool's executor contract.
 struct KernelManagerExecutor {
     manager: crate::kernel::manager::ReplKernelManager,
+    provisioner: KernelProvisioner,
     /// The session's default cell wait budget (`None`: never armed; `0`: disabled).
     cell_timeout_ms: Option<u64>,
     /// The session's shared cell wake (`None`: waits never end early).
@@ -441,6 +443,7 @@ impl KernelExecutor for KernelManagerExecutor {
     ) -> Pin<Box<dyn Future<Output = anyhow::Result<crate::tools::ipython::ExecuteResult>> + Send>>
     {
         let manager = self.manager.clone();
+        let provisioner = self.provisioner.clone();
         let code = code.to_string();
         let signal = options.signal;
         let on_late_sent_agent_message = options.on_late_sent_agent_message;
@@ -453,12 +456,17 @@ impl KernelExecutor for KernelManagerExecutor {
         let cell_wake = self.cell_wake.clone();
         let on_background_cell = self.on_background_cell.clone();
         Box::pin(async move {
+            let signal = signal.map(crate::kernel::cancellation::AbortSignal::from_token);
+            let on_public_cell_done = provisioner
+                .public_cell_done_callback(&manager, signal.as_ref())
+                .await?;
             let result = manager
                 .execute(
                     &code,
                     crate::kernel::shared::ExecuteOptions {
-                        signal: signal.map(crate::kernel::cancellation::AbortSignal::from_token),
+                        signal,
                         on_late_sent_agent_message,
+                        on_public_cell_done: Some(on_public_cell_done),
                         cell_timeout_ms,
                         wake: cell_wake,
                         on_background_cell,
