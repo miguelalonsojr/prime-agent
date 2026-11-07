@@ -585,6 +585,25 @@ mod tests {
 
     #[cfg(not(windows))]
     #[test]
+    fn product_default_socket_is_owned_even_on_common_uids() {
+        for uid in [0, 1000] {
+            let directory = PathBuf::from(format!("/tmp/prime-agent-{uid}"));
+            let socket = directory.join("daemon.sock");
+            let root = DaemonStateRoot {
+                agent_dir: PathBuf::from("/fixture/agent"),
+                socket_dir: Some(directory),
+                default_socket_path: socket.clone(),
+            };
+            assert!(state_root_matches(&root, &socket));
+            assert!(!state_root_matches(
+                &root,
+                Path::new("/fixture/foreign/daemon.sock")
+            ));
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
     fn a_pinned_root_claims_only_its_pinned_socket() {
         let mut root = fixture_root(Path::new("/fixture"));
         root.default_socket_path = PathBuf::from("/pins/b.sock");

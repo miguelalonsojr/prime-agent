@@ -109,7 +109,10 @@ pub(crate) fn report(status: Status) {
 /// the current status to a supporting terminal.
 pub(crate) fn detected(reply: Option<crossterm::terminal::ProgramStatusSupport>) {
     let mut reporter = reporter();
+    // Herdr owns the same OSC record with its retry and exit lifecycle.
+    // Keep the generic protocol unchanged outside an interactive Herdr terminal.
     reporter.support = match reply {
+        Some(_) if crate::herdr_app::terminal_enabled() => Support::Unsupported,
         Some(reply) => Support::Supported(
             reply
                 .states

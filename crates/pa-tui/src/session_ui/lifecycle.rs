@@ -55,6 +55,7 @@ impl SessionUi {
         let (orders_tx, orders_rx) = mpsc::unbounded_channel::<PromptOrder>();
         tokio::spawn(Self::prompt_submit_worker(orders_rx, prompt_notes.clone()));
         let mut session = SessionUi {
+            herdr_app: crate::herdr_app::HerdrAppStatus::default(),
             client,
             active_session_id: String::new(),
             session_id: String::new(),
@@ -536,6 +537,7 @@ impl SessionUi {
         self.turn_active = streaming;
         self.run_open = streaming;
         self.run_outcome = crate::program_status::Status::Done;
+        self.herdr_app.session_open(streaming);
         self.streaming_index = None;
         // The turn-end watermark restarts only when the mounted session CHANGES: an end owed by the
         // detached session's stream must not pin the watermark (without the reset a later prompt's
